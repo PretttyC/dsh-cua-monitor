@@ -5,7 +5,7 @@ import { MonitorState } from './lib/state.js';
 export const inject = ['tools'];
 
 const FPS_PRESETS = [5, 10, 15, 24, 30];
-const PLUGIN_VERSION = '1.0.0';
+const PLUGIN_VERSION = '1.0.1';
 
 /**
  * The bridge cannot exist until the app does, and on a fresh machine the app still

@@ -6,24 +6,37 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 APP_NAME="DSH CUA Monitor"
 APP="$ROOT/dist/$APP_NAME.app"
-ARCH="$(uname -m)"
-TARGET="$ARCH-apple-macos14.0"
+# x86_64 and arm64 both cross-compile from either host, so ship a universal binary
+# by default: an Apple Silicon user should not need Rosetta for this.
+ARCHES="${DSH_CUA_ARCHES:-universal}"
+if [ "$ARCHES" = "universal" ]; then
+	ARCH_LIST="arm64 x86_64"
+else
+	ARCH_LIST="$ARCHES"
+fi
 
-echo "==> compiling ($TARGET)"
+echo "==> compiling ($ARCH_LIST)"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$ROOT/build/slices"
 
-swiftc \
-	-O \
-	-swift-version 5 \
-	-target "$TARGET" \
-	-module-name DSHCuaMonitor \
-	$HERE/Sources/*.swift \
-	-framework AppKit \
-	-framework ScreenCaptureKit \
-	-framework CoreImage \
-	-framework CoreMedia \
-	-o "$APP/Contents/MacOS/dsh-cua-monitor"
+SLICES=""
+for A in $ARCH_LIST; do
+	SLICE="$ROOT/build/slices/dsh-cua-monitor-$A"
+	swiftc \
+		-O \
+		-swift-version 5 \
+		-target "$A-apple-macos14.0" \
+		-module-name DSHCuaMonitor \
+		$HERE/Sources/*.swift \
+		-framework AppKit \
+		-framework ScreenCaptureKit \
+		-framework CoreImage \
+		-framework CoreMedia \
+		-o "$SLICE"
+	SLICES="$SLICES $SLICE"
+done
+
+lipo -create $SLICES -output "$APP/Contents/MacOS/dsh-cua-monitor"
 
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
