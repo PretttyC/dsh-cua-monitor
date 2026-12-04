@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Computer Use monitor",
+    "description": "Opens a floating window that shows the app Computer Use is driving in the background, live, with the pointer and a click ripple drawn on top. One panel per session and window, 5/10/15/24/30 fps, closes and reopens without disturbing the agent."
+  }
+}

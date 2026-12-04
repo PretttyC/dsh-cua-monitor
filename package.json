@@ -1,0 +1,53 @@
+{
+  "name": "dsh-cua-monitor",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Floating live monitor for background Computer Use windows",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "native",
+    "docs",
+    "README.md"
+  ],
+  "license": "MIT",
+  "author": "PretttyC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PretttyC/dsh-cua-monitor.git"
+  },
+  "homepage": "https://github.com/PretttyC/dsh-cua-monitor#readme",
+  "bugs": {
+    "url": "https://github.com/PretttyC/dsh-cua-monitor/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "computer-use",
+    "screen-capture",
+    "macos",
+    "floating-window",
+    "agent"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "./native/build.sh",
+    "package": "./scripts/package.sh"
+  }
+}

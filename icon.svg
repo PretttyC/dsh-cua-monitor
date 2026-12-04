@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Computer Use monitor">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c313a"/>
+      <stop offset="1" stop-color="#1a1d23"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="#101216"/>
+  <rect x="14" y="22" width="100" height="84" rx="14" fill="url(#panel)" stroke="#3d4450" stroke-width="3"/>
+  <circle cx="30" cy="38" r="4" fill="#5a6270"/>
+  <circle cx="43" cy="38" r="4" fill="#5a6270"/>
+  <circle cx="56" cy="38" r="4" fill="#5a6270"/>
+  <circle cx="98" cy="38" r="5" fill="#36d07a"/>
+  <rect x="26" y="52" width="54" height="6" rx="3" fill="#3f4652"/>
+  <rect x="26" y="66" width="38" height="6" rx="3" fill="#333945"/>
+  <rect x="26" y="80" width="46" height="6" rx="3" fill="#2e3440"/>
+  <path d="M70 62 L96 88 L84 89 L90 102 L81 106 L75 93 L66 100 Z" fill="#ffffff" stroke="#0d0f13" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="78" cy="80" r="16" fill="none" stroke="#36d07a" stroke-width="3" opacity="0.55"/>
+</svg>

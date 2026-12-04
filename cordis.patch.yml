@@ -1,0 +1,6 @@
+- insert:
+    - id: cua-monitor
+      name: dsh-cua-monitor
+      config:
+        fps: 10
+        maxMonitors: 12
