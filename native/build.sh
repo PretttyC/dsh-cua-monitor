@@ -39,6 +39,11 @@ done
 lipo -create $SLICES -output "$APP/Contents/MacOS/dsh-cua-monitor"
 
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
+# The bundle version is what `cua_monitor install` reports, so keep it in step with
+# package.json instead of editing two files by hand.
+VERSION="$(node -p "require('$ROOT/package.json').version" 2>/dev/null || echo 0.0.0)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 if [ -f "$ROOT/icon.icns" ]; then

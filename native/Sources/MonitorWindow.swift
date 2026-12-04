@@ -349,9 +349,13 @@ final class MonitorController: NSObject, NSWindowDelegate {
                 self.overlay.needsDisplay = true
             }
         }
+        capture.onRecovered = { [weak self] in
+            guard let self else { return }
+            self.overlay.message = nil
+        }
         capture.onFailure = { [weak self] reason in
             guard let self else { return }
-            self.overlay.message = "画面已停止：\(reason)"
+            self.overlay.message = "画面暂停，正在重试：\(reason)"
             self.overlay.needsDisplay = true
         }
         capture.onSize = { size in

@@ -26,6 +26,7 @@ plugin_manager action=set_bundle target=dsh-cua-monitor enabled=true
 - 想自己编译：`npm run build`，产物在 `dist/`，插件会优先用本地构建（开发用）
 - 换下载源：配置 `downloadUrl`，或环境变量 `DSH_CUA_MONITOR_URL`
 - 非 macOS 平台会直接跳过，`cua` 原样工作
+- 插件版本比已装的 app 新时会自动更新（`~/Library/Application Support/DSH CUA Monitor/App/.version`）
 
 解压后会用 `codesign --verify --deep --strict` 校验签名再安装，避免装上一个签名坏掉、
 之后报成"权限不对"的包。
@@ -119,6 +120,10 @@ dist/                构建产物，插件默认从这里启动 helper
 - 抓帧是定时单次截图（`SCScreenshotManager`）+ 图层刷新，不是视频流；
   实测 1440pt 宽窗口在 15 fps 档位能跑到 ~14.3 fps，5 / 10 档毫无压力。
   帧率档位是上限，抓不动时会自动降频而不是排队。
+- **屏幕休眠 / 锁屏 / 窗口换 Space 时抓不到帧**，这是 macOS 的行为；面板会显示「画面暂停，
+  正在重试」并每 2 秒自己重试，唤醒后同一块面板直接恢复（实测 87 帧续上，不需要重开）。
+- 打包好的 app 用维护者的 Apple Development 证书签名（固定身份，升级不掉权限），没有做
+  Apple 公证；因为插件的下载走 Node 而不是浏览器，不会带 quarantine 标记，正常不会被拦。
 - 重建 helper 用固定签名身份（`DSH_CUA_SIGN_ID`，默认取钥匙串里的 Apple Development 证书），
   所以重新构建不会让已授权的开关失效；只有换了证书才需要重新勾选。
 - 多会话会级联排布（每个新面板向右下错开 34pt），拖动后位置不会被下次动作重置。

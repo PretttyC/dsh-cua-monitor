@@ -5,7 +5,7 @@ import { MonitorState } from './lib/state.js';
 export const inject = ['tools'];
 
 const FPS_PRESETS = [5, 10, 15, 24, 30];
-const PLUGIN_VERSION = '1.0.1';
+const PLUGIN_VERSION = '1.0.2';
 
 /**
  * The bridge cannot exist until the app does, and on a fresh machine the app still
@@ -31,6 +31,16 @@ class LazyBridge {
 
   get available() {
     return Boolean(this.#inner?.available);
+  }
+
+  /** Lets the state layer wait for the app (possibly still downloading) before gating. */
+  async ready() {
+    try {
+      const bridge = await this.#promise;
+      return bridge.available;
+    } catch {
+      return false;
+    }
   }
 
   onEvent(listener) {

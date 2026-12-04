@@ -14,6 +14,7 @@ import ScreenCaptureKit
 final class WindowCapture {
     var onFrame: ((CGImage) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onRecovered: (() -> Void)?
     var onSize: ((CGSize) -> Void)?
 
     enum CaptureError: LocalizedError {
@@ -37,6 +38,7 @@ final class WindowCapture {
     private var filter: SCContentFilter?
     private var config: SCStreamConfiguration?
     private var timer: DispatchSourceTimer?
+    private var recoveryTimer: DispatchSourceTimer?
     private var running = false
     private var inFlight = false
     private var consecutiveFailures = 0
@@ -77,9 +79,12 @@ final class WindowCapture {
         filter = nil
         config = nil
         let old = timer
+        let recovery = recoveryTimer
         timer = nil
+        recoveryTimer = nil
         lock.unlock()
         old?.cancel()
+        recovery?.cancel()
     }
 
     // MARK: - Window resolution
@@ -171,14 +176,61 @@ final class WindowCapture {
 
     private func handleFailure(_ reason: String, attempt: Int) async {
         // A window can disappear and come back (app relaunch, space change):
-        // re-resolve twice before giving up on the panel.
+        // re-resolve twice before falling back to the slow retry loop.
         if attempt <= 2, (try? await resolveFilter()) != nil { return }
+
+        // Never give up for good. The display going to sleep, the screen locking or
+        // the window moving to another Space all fail every capture for a while, and
+        // they are exactly the cases where the panel should come back by itself.
         lock.lock()
-        running = false
+        let alreadyPaused = recoveryTimer != nil
+        running = true
+        filter = nil
+        config = nil
+        consecutiveFailures = 0
         let old = timer
         timer = nil
         lock.unlock()
         old?.cancel()
-        DispatchQueue.main.async { [weak self] in self?.onFailure?(reason) }
+
+        if !alreadyPaused {
+            DispatchQueue.main.async { [weak self] in self?.onFailure?(reason) }
+        }
+        startRecovery()
+    }
+
+    /// Every 2 s, try to re-resolve the window; on success resume the normal timer.
+    private func startRecovery() {
+        lock.lock()
+        if recoveryTimer != nil {
+            lock.unlock()
+            return
+        }
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now() + .milliseconds(2000), repeating: .milliseconds(2000), leeway: .milliseconds(250))
+        source.setEventHandler { [weak self] in self?.attemptRecovery() }
+        recoveryTimer = source
+        lock.unlock()
+        source.resume()
+    }
+
+    private func attemptRecovery() {
+        lock.lock()
+        let shouldRun = running
+        lock.unlock()
+        guard shouldRun else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            guard (try? await self.resolveFilter()) != nil else { return }
+            self.lock.lock()
+            let stillRunning = self.running
+            let recovery = self.recoveryTimer
+            self.recoveryTimer = nil
+            self.lock.unlock()
+            recovery?.cancel()
+            guard stillRunning else { return }
+            DispatchQueue.main.async { [weak self] in self?.onRecovered?() }
+            self.startTimer()
+        }
     }
 }
