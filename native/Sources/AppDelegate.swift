@@ -52,7 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let op = request["op"] as? String ?? ""
         switch op {
         case "ping":
-            return ["data": ["version": "1.0.0", "monitors": MonitorManager.shared.list().count,
+            let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+            return ["data": ["version": "\(short) (\(build))", "monitors": MonitorManager.shared.list().count,
                              "screenRecording": Permissions.screenRecordingGranted]]
         case "list":
             return ["data": ["monitors": MonitorManager.shared.list()]]
