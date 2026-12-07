@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 title: request["title"] as? String ?? "",
                 session: request["session"] as? String ?? "",
                 fps: fps,
-                maxPixelWidth: CGFloat((request["maxPixelWidth"] as? NSNumber)?.doubleValue ?? 900)
+                maxPixelWidth: CGFloat((request["maxPixelWidth"] as? NSNumber)?.doubleValue ?? 0)
             )
             let result = MonitorManager.shared.open(spec)
             refreshStatusItem()

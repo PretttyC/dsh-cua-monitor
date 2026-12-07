@@ -219,14 +219,14 @@ final class MonitorController: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.title = "CUA · \(displayName)"
         panel.subtitle = spec.session
-        panel.minSize = CGSize(width: 320, height: 220)
+        panel.minSize = CGSize(width: 260, height: 180)
         panel.isMovableByWindowBackground = true
         panel.animationBehavior = .utilityWindow
 
         panel.onCollapse = { [weak self] in self?.toggleCollapsed() }
         buildContent()
         if let saved = PanelFrames.load(mid: spec.mid) {
-            panel.setFrame(saved, display: false)
+            panel.setFrame(MonitorController.onScreen(saved), display: false)
         } else {
             position(index: index)
         }
@@ -275,6 +275,12 @@ final class MonitorController: NSObject, NSWindowDelegate {
         imageHost.wantsLayer = true
         imageHost.layer?.backgroundColor = NSColor.black.cgColor
         imageHost.layer?.contentsGravity = .resizeAspect
+        // Trilinear keeps downscales from shimmering and upscales from going soft;
+        // the layer must also know the real backing scale or every frame is drawn
+        // at 1x and stretched by the compositor.
+        imageHost.layer?.minificationFilter = .trilinear
+        imageHost.layer?.magnificationFilter = .trilinear
+        imageHost.layer?.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         imageHost.translatesAutoresizingMaskIntoConstraints = false
 
         overlay.wantsLayer = true
@@ -329,8 +335,21 @@ final class MonitorController: NSObject, NSWindowDelegate {
         NotificationCenter.default.post(name: .dshCuaMonitorFPSChanged, object: nil, userInfo: ["fps": value])
     }
 
+    /// Capture at the panel's own device-pixel width, so one captured pixel lands on
+    /// one display pixel. `maxPixelWidth` from the request is only a floor for old
+    /// clients; SCK is capped at 3840 and floored at 960 to keep tiny panels cheap.
+    private var pixelBudget: CGFloat {
+        let scale = panel.backingScaleFactor > 0 ? panel.backingScaleFactor : 2
+        let auto = (panel.contentLayoutRect.width * scale).rounded()
+        let requested = spec.maxPixelWidth
+        let wanted = requested > 0 ? max(requested, auto) : auto
+        return min(3840, max(960, wanted))
+    }
+
     private var lastFrameAt: CFTimeInterval = 0
     private(set) var frameCount: Int = 0
+    private(set) var captureSize: CGSize = .zero
+    private var resizeWorkItem: DispatchWorkItem?
 
     private func startCapture() {
         if !Permissions.screenRecordingGranted {
@@ -358,12 +377,17 @@ final class MonitorController: NSObject, NSWindowDelegate {
             self.overlay.message = "画面暂停，正在重试：\(reason)"
             self.overlay.needsDisplay = true
         }
-        capture.onSize = { size in
+        capture.onSize = { [weak self] size in
+            guard let self else { return }
+            self.captureSize = size
             NSLog("dsh-cua-monitor: capture \(Int(size.width))x\(Int(size.height)) for window \(self.spec.windowId)")
         }
+        // Read the panel geometry on the main thread: touching contentLayoutRect from
+        // the task below runs Auto Layout off-main and aborts the process.
+        let budget = pixelBudget
         Task {
             do {
-                _ = try await capture.start(windowID: spec.windowId, fps: fps, maxPixelWidth: spec.maxPixelWidth)
+                _ = try await capture.start(windowID: spec.windowId, fps: fps, maxPixelWidth: budget)
                 await MainActor.run {
                     self.overlay.message = nil
                     self.overlay.status = "\(self.fps) fps"
@@ -463,6 +487,23 @@ final class MonitorController: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         guard !closed, !collapsed else { return }
         PanelFrames.save(mid: mid, frame: panel.frame)
+        imageHost.layer?.contentsScale = panel.backingScaleFactor
+        // Debounced so a drag does not reconfigure the capture on every pixel.
+        resizeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.closed else { return }
+            let budget = self.pixelBudget
+            Task { await self.capture.updateBudget(maxPixelWidth: budget) }
+        }
+        resizeWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
+    }
+
+    func windowDidChangeBackingProperties(_ notification: Notification) {
+        guard !closed else { return }
+        imageHost.layer?.contentsScale = panel.backingScaleFactor
+        let budget = pixelBudget
+        Task { await capture.updateBudget(maxPixelWidth: budget) }
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -490,6 +531,25 @@ final class MonitorController: NSObject, NSWindowDelegate {
             overlay.needsDisplay = true
         }
         startCapture()
+    }
+
+    var frameDescription: String {
+        let f = panel.frame
+        let c = panel.contentLayoutRect
+        return "\(Int(f.origin.x)),\(Int(f.origin.y)),\(Int(f.width))x\(Int(f.height))|content \(Int(c.width))x\(Int(c.height))"
+    }
+
+    /// A saved frame can drift off-screen when the display layout changes; bring it
+    /// back so the resize handles are always reachable.
+    static func onScreen(_ frame: CGRect) -> CGRect {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main else { return frame }
+        let visible = screen.visibleFrame
+        var f = frame
+        f.size.width = min(f.width, max(260, visible.width - 16))
+        f.size.height = min(f.height, max(180, visible.height - 16))
+        f.origin.x = min(max(f.origin.x, visible.minX + 8), visible.maxX - f.width - 8)
+        f.origin.y = min(max(f.origin.y, visible.minY + 8), visible.maxY - f.height - 8)
+        return f
     }
 
     var windowId: CGWindowID { spec.windowId }
@@ -588,6 +648,8 @@ final class MonitorManager {
                 "fps": controller.currentFPS,
                 "title": controller.titleText,
                 "frames": controller.frameCount,
+                "pixels": "\(Int(controller.captureSize.width))x\(Int(controller.captureSize.height))",
+                "frame": controller.frameDescription,
             ]
         }
     }

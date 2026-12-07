@@ -1,6 +1,6 @@
 {
   "name": "dsh-cua-monitor",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": false,
   "type": "module",
   "description": "Floating live monitor for background Computer Use windows",

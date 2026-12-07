@@ -35,6 +35,7 @@ final class WindowCapture {
     private var windowID: CGWindowID = 0
     private var fps: Int = 10
     private var maxPixelWidth: CGFloat = 1600
+    private var sourcePixelSize: CGSize = .zero
     private var filter: SCContentFilter?
     private var config: SCStreamConfiguration?
     private var timer: DispatchSourceTimer?
@@ -120,9 +121,41 @@ final class WindowCapture {
         config = streamConfig
         lock.unlock()
 
+        lock.lock()
+        sourcePixelSize = CGSize(width: sourceWidth, height: sourceHeight)
+        lock.unlock()
+
         let size = CGSize(width: width, height: height)
         DispatchQueue.main.async { [weak self] in self?.onSize?(size) }
         return size
+    }
+
+    /// Re-derive the capture resolution when the panel is resized.
+    ///
+    /// SCScreenshotManager takes the configuration on every call, so the next tick
+    /// simply captures at the new size — no filter re-resolution, no visible gap.
+    /// Capturing at the panel's own pixel size is what keeps the mirror sharp: a
+    /// small budget upscaled into a big panel is exactly what "blurry" looks like.
+    func updateBudget(maxPixelWidth newValue: CGFloat) {
+        lock.lock()
+        maxPixelWidth = max(newValue, 320)
+        let budget = maxPixelWidth
+        let source = sourcePixelSize
+        let streamConfig = config
+        lock.unlock()
+
+        guard source.width > 1, source.height > 1, let streamConfig else { return }
+        let shrink = min(1, budget / source.width)
+        let width = max(2, (source.width * shrink).rounded())
+        let height = max(2, (source.height * shrink).rounded())
+        guard Int(width) != streamConfig.width || Int(height) != streamConfig.height else { return }
+        lock.lock()
+        streamConfig.width = Int(width)
+        streamConfig.height = Int(height)
+        lock.unlock()
+        DispatchQueue.main.async { [weak self] in
+            self?.onSize?(CGSize(width: width, height: height))
+        }
     }
 
     // MARK: - Timer
