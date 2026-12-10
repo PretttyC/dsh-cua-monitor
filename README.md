@@ -2,9 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-给 DSH 的 Computer Use 加一个「像 Codex 一样」的后台悬浮窗：agent 在后台驱动某个窗口时，
-屏幕右上角浮出一个小窗，实时显示那个窗口的画面，并把鼠标指针和点击涟漪画在上面。
-用户在其它 app 里正常打字、点鼠标，不受任何影响。
+给 DSH 的 Computer Use 加一个「像 Codex 一样」的后台悬浮窗：agent 在后台干活时，
+屏幕角落浮出一个小窗，实时显示**整块屏幕**（默认，跨应用的任务也不会丢画面）或者单个窗口，
+并把鼠标指针和点击涟漪画在上面。用户在其它 app 里正常打字、点鼠标，不受任何影响。
 
 ## 安装
 
@@ -51,13 +51,19 @@ Agent 调 cua ──► DSH tools/pre-execute ──► 插件：开悬浮窗 + 
                                                     │  AF_UNIX（一行一个 JSON）
                                                     ▼
                                      DSH CUA Monitor.app（独立进程）
-                                     ScreenCaptureKit 抓窗口 → 面板显示
+                                     ScreenCaptureKit 抓窗口 / 整屏 → 面板显示
 ```
 
-- **一个会话 × 一个窗口 = 一个面板**，互不干扰；面板标题写着 `CUA · 应用名 — 会话`，可以同时开很多个。
+- **默认镜像整块屏幕**：一个会话一个「整屏」面板，标题 `CUA · 整屏 — 会话`，agent 在哪个
+  应用里操作都看得到，桌面、Dock、菜单栏也在画面里。面板自己会被排除在抓取之外
+  （`excludingApplications`），不会镜像出无限递归。
+- **只要单个窗口**：插件配置 `mode: "window"` 恢复旧行为，一个会话 × 一个窗口一个面板，
+  标题 `CUA · 应用名 — 会话`。两种模式都遵循同一个会话只显示一份的原则，互不干扰。
+- **多显示器**：目前只镜像主屏（`CGMainDisplayID`），副屏上的动作指针会落在主屏边缘。
 - **不抢焦点**：helper 是 `LSUIElement`（无 Dock 图标）+ `NSPanel.nonactivatingPanel`，
   用 `open -g` 启动，永远不会成为前台应用。
-- **帧率可调**：面板标题栏右侧下拉框，5 / 10 / 15 / 24 / 30 fps，改完立即生效。
+- **默认省性能**：新面板 320×200、5 fps，抓帧像素按需（宽 × 2，480–3840）；只是瞟一眼的话
+  这点开销可以忽略。帧率用标题栏右侧下拉框改，5 / 10 / 15 / 24 / 30 fps，改完立即生效。
 - **指针可见**：Computer Use 是「后台操作」，系统真指针不动，所以指针是插件按动作坐标
   画出来的合成箭头；点击时有一圈蓝色涟漪。截图类动作会缓存 `pixelWidth/pixelHeight/bounds`，
   因此截图坐标能精确归一化；`details: true` 的可访问性树里带 `bounds=[x,y,w,h]` 的元素，
@@ -66,7 +72,7 @@ Agent 调 cua ──► DSH tools/pre-execute ──► 插件：开悬浮窗 + 
   `cua_monitor open`。
 - **自由缩放**：拖任意边角改大小，任意长宽比，最小 260×180；画面等比缩放并留黑边，
   窗口再大也不会超过当前屏幕。缩放后按面板自己的设备像素重新取帧（`宽 × 缩放倍数`，
-  960–3840），所以放大窗口文字依然锐利，而不是把一张小图拉大。
+  480–3840），所以放大窗口文字依然锐利，而不是把一张小图拉大。
 - **不会跑到屏幕外**：上一次的位置恢复时会被拉回当前屏幕可视区，拖到屏幕外的面板
   下次打开还能抓住边角。
 - **卷帘收起**：点黄色按钮（或 Cmd-M）把面板收成一条标题栏，帧率下拉框还在，再点一次
@@ -89,15 +95,28 @@ macOS 的「屏幕录制」权限只能由用户点：
 只需要这一个权限：抓帧走 `SCScreenshotManager` 单次截图，不需要
 「绕过窗口选择器」那条额外授权（`SCStream` 才需要，且被拒后系统不再弹窗、只会永远黑屏）。
 
+## 配置
+
+在 bundle 的 `cordis.patch.yml` 里给 `dsh-cua-monitor` 传配置（都可省略）：
+
+| 键 | 默认 | 作用 |
+| --- | --- | --- |
+| `mode` | `display` | `display` 镜像整屏；`window` 恢复「一个窗口一个面板」 |
+| `fps` | `5` | 新面板的初始帧率（5 / 10 / 15 / 24 / 30） |
+| `maxMonitors` | `12` | 同时存在的面板上限，超出时关最久没动过的 |
+| `appPath` | 自动 | 指定 helper app 路径（开发时指向 `dist/`） |
+| `downloadUrl` | GitHub Release | 换下载源 |
+| `verbose` | `false` | 往 stderr 打调试日志 |
+
 ## 工具 `cua_monitor`
 
 | action | 作用 |
 | --- | --- |
 | `status` | 列出所有悬浮窗（mid / windowId / fps / 标题）与 Screen Recording 状态 |
-| `open` | 手动打开某窗口的面板（`windowId` 必填，`appName` / `session` 可选） |
-| `close` | 关掉某窗口的面板 |
+| `open` | 手动打开面板：`windowId=N` 看那个窗口，或 `display=true` 看整屏（`session` 可选） |
+| `close` | 关掉某窗口（或 `display=true` 的整屏）面板 |
 | `close_all` | 全部关掉 |
-| `set_fps` | 改某个面板（或全局默认）帧率 |
+| `set_fps` | 改某个面板（或全局默认）帧率，配 `display=true` 作用于整屏面板 |
 | `permission` | 查授权；未授权时会拉起系统设置 |
 | `launch` | 只启动 helper，不开面板 |
 

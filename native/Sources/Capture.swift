@@ -19,11 +19,13 @@ final class WindowCapture {
 
     enum CaptureError: LocalizedError {
         case windowMissing(CGWindowID)
+        case displayMissing(CGDirectDisplayID)
         case captureFailed(String)
 
         var errorDescription: String? {
             switch self {
             case let .windowMissing(id): return "window \(id) is not capturable"
+            case let .displayMissing(id): return "display \(id) is not capturable"
             case let .captureFailed(reason): return reason
             }
         }
@@ -33,6 +35,8 @@ final class WindowCapture {
     private let queue = DispatchQueue(label: "app.dsh.cua.monitor.poll", qos: .userInitiated)
 
     private var windowID: CGWindowID = 0
+    /// Non-zero selects whole-display capture instead of a single window.
+    private var displayID: CGDirectDisplayID = 0
     private var fps: Int = 10
     private var maxPixelWidth: CGFloat = 1600
     private var sourcePixelSize: CGSize = .zero
@@ -51,6 +55,27 @@ final class WindowCapture {
         await stop()
         lock.lock()
         self.windowID = windowID
+        self.displayID = 0
+        self.fps = max(1, min(60, fps))
+        self.maxPixelWidth = maxPixelWidth
+        self.consecutiveFailures = 0
+        self.frameCount = 0
+        lock.unlock()
+
+        let size = try await resolveFilter()
+        lock.lock()
+        running = true
+        lock.unlock()
+        startTimer()
+        return size
+    }
+
+    /// Whole-display mirror: every window, the desktop, the Dock and the menu bar.
+    func startDisplay(displayID: CGDirectDisplayID, fps: Int, maxPixelWidth: CGFloat) async throws -> CGSize {
+        await stop()
+        lock.lock()
+        self.windowID = 0
+        self.displayID = displayID
         self.fps = max(1, min(60, fps))
         self.maxPixelWidth = maxPixelWidth
         self.consecutiveFailures = 0
@@ -93,17 +118,34 @@ final class WindowCapture {
     private func resolveFilter() async throws -> CGSize {
         lock.lock()
         let id = windowID
+        let screen = displayID
         let budget = maxPixelWidth
         lock.unlock()
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let window = content.windows.first(where: { $0.windowID == id }) else {
-            throw CaptureError.windowMissing(id)
+        let contentFilter: SCContentFilter
+        let sourceWidth: CGFloat
+        let sourceHeight: CGFloat
+        if screen != 0 {
+            guard let display = content.displays.first(where: { $0.displayID == screen }) else {
+                throw CaptureError.displayMissing(screen)
+            }
+            // Excluding our own application (not just the known window ids) also
+            // covers panels opened later: a display mirror that captured a mirror
+            // would recurse forever.
+            let own = content.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
+            contentFilter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+            sourceWidth = max(CGFloat(CGDisplayPixelsWide(screen)), 1)
+            sourceHeight = max(CGFloat(CGDisplayPixelsHigh(screen)), 1)
+        } else {
+            guard let window = content.windows.first(where: { $0.windowID == id }) else {
+                throw CaptureError.windowMissing(id)
+            }
+            contentFilter = SCContentFilter(desktopIndependentWindow: window)
+            let scale = max(CGFloat(contentFilter.pointPixelScale), 1)
+            sourceWidth = max(window.frame.width * scale, 1)
+            sourceHeight = max(window.frame.height * scale, 1)
         }
-        let contentFilter = SCContentFilter(desktopIndependentWindow: window)
-        let scale = max(CGFloat(contentFilter.pointPixelScale), 1)
-        let sourceWidth = max(window.frame.width * scale, 1)
-        let sourceHeight = max(window.frame.height * scale, 1)
         let shrink = min(1, budget / sourceWidth)
         let width = max(2, (sourceWidth * shrink).rounded())
         let height = max(2, (sourceHeight * shrink).rounded())

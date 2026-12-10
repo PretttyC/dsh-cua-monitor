@@ -163,6 +163,8 @@ final class MonitorController: NSObject, NSWindowDelegate {
     struct Spec {
         let mid: String
         let windowId: CGWindowID
+        /// Non-zero selects a whole-display mirror; `windowId` is then unused.
+        let displayId: CGDirectDisplayID
         let appName: String
         let title: String
         let session: String
@@ -194,16 +196,26 @@ final class MonitorController: NSObject, NSWindowDelegate {
         self.mid = spec.mid
         self.fps = max(1, min(spec.fps, 30))
 
-        let meta = MonitorController.windowMeta(windowId: spec.windowId)
-        self.displayName = spec.appName.isEmpty ? meta.owner : spec.appName
-        // Start at the window's own size, but never larger than a comfortable
-        // share of the screen: a 4K-wide app window would otherwise open a
-        // panel wider than the display and get silently clamped.
+        let mirroredDisplay = spec.displayId != 0
+        let meta = mirroredDisplay
+            ? (size: CGDisplayBounds(spec.displayId).size, owner: "整屏", title: "")
+            : MonitorController.windowMeta(windowId: spec.windowId)
+        self.displayName = mirroredDisplay ? "整屏" : (spec.appName.isEmpty ? meta.owner : spec.appName)
+        // A whole-screen mirror starts deliberately small — it is a thumbnail you
+        // glance at, and resizing up is one drag away. A window mirror starts at the
+        // window's own size, capped to a comfortable share.
         let visible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let fit = min(1, min(visible.width * 0.6 / max(meta.size.width, 1),
-                             visible.height * 0.68 / max(meta.size.height, 1)))
-        let size = CGSize(width: (meta.size.width * fit).rounded(),
+        let size: CGSize
+        if mirroredDisplay {
+            let width: CGFloat = 320
+            let aspect = max(meta.size.width / max(meta.size.height, 1), 0.5)
+            size = CGSize(width: width, height: max(180, (width / aspect).rounded()))
+        } else {
+            let fit = min(1, min(visible.width * 0.6 / max(meta.size.width, 1),
+                                 visible.height * 0.68 / max(meta.size.height, 1)))
+            size = CGSize(width: (meta.size.width * fit).rounded(),
                           height: (meta.size.height * fit).rounded())
+        }
         panel = MonitorPanel(contentRect: CGRect(origin: .zero, size: size),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel, .utilityWindow],
                              backing: .buffered,
@@ -217,7 +229,7 @@ final class MonitorController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
-        panel.title = "CUA · \(displayName)"
+        panel.title = mirroredDisplay ? "CUA · 整屏" : "CUA · \(displayName)"
         panel.subtitle = spec.session
         panel.minSize = CGSize(width: 260, height: 180)
         panel.isMovableByWindowBackground = true
@@ -240,8 +252,27 @@ final class MonitorController: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
+    /// Global, top-left-origin point in the same space as `CGWindowListCopyWindowInfo`
+    /// bounds. A display mirror normalizes against the display frame instead of the
+    /// panel's own bounds.
+    var pendingGlobal: CGPoint?
+
     func updateCursor(nx: Double, ny: Double, visible: Bool, action: String?, click: Bool) {
-        overlay.cursor = CGPoint(x: clamp(nx), y: clamp(ny))
+        var point = CGPoint(x: clamp(nx), y: clamp(ny))
+        if spec.displayId != 0 {
+            if let global = pendingGlobal {
+                let bounds = CGDisplayBounds(spec.displayId)
+                if bounds.width > 1, bounds.height > 1 {
+                    point = CGPoint(x: clamp((global.x - bounds.minX) / bounds.width),
+                                    y: clamp((global.y - bounds.minY) / bounds.height))
+                }
+            } else {
+                // No absolute point (an action without a window): keep the pointer
+                // where it was instead of teleporting it with window coordinates.
+                point = overlay.cursor ?? point
+            }
+        }
+        overlay.cursor = point
         overlay.cursorVisible = visible
         if let action { overlay.caption = "\(displayName) · \(action)" }
         overlay.needsDisplay = true
@@ -337,13 +368,13 @@ final class MonitorController: NSObject, NSWindowDelegate {
 
     /// Capture at the panel's own device-pixel width, so one captured pixel lands on
     /// one display pixel. `maxPixelWidth` from the request is only a floor for old
-    /// clients; SCK is capped at 3840 and floored at 960 to keep tiny panels cheap.
+    /// clients; SCK is capped at 3840 and floored at 480 so a small panel stays cheap.
     private var pixelBudget: CGFloat {
         let scale = panel.backingScaleFactor > 0 ? panel.backingScaleFactor : 2
         let auto = (panel.contentLayoutRect.width * scale).rounded()
         let requested = spec.maxPixelWidth
         let wanted = requested > 0 ? max(requested, auto) : auto
-        return min(3840, max(960, wanted))
+        return min(3840, max(480, wanted))
     }
 
     private var lastFrameAt: CFTimeInterval = 0
@@ -380,14 +411,19 @@ final class MonitorController: NSObject, NSWindowDelegate {
         capture.onSize = { [weak self] size in
             guard let self else { return }
             self.captureSize = size
-            NSLog("dsh-cua-monitor: capture \(Int(size.width))x\(Int(size.height)) for window \(self.spec.windowId)")
+            let target = self.spec.displayId != 0 ? "display \(self.spec.displayId)" : "window \(self.spec.windowId)"
+            NSLog("dsh-cua-monitor: capture \(Int(size.width))x\(Int(size.height)) for \(target)")
         }
         // Read the panel geometry on the main thread: touching contentLayoutRect from
         // the task below runs Auto Layout off-main and aborts the process.
         let budget = pixelBudget
         Task {
             do {
-                _ = try await capture.start(windowID: spec.windowId, fps: fps, maxPixelWidth: budget)
+                if spec.displayId != 0 {
+                    _ = try await capture.startDisplay(displayID: spec.displayId, fps: fps, maxPixelWidth: budget)
+                } else {
+                    _ = try await capture.start(windowID: spec.windowId, fps: fps, maxPixelWidth: budget)
+                }
                 await MainActor.run {
                     self.overlay.message = nil
                     self.overlay.status = "\(self.fps) fps"
@@ -395,7 +431,7 @@ final class MonitorController: NSObject, NSWindowDelegate {
                 }
             } catch {
                 await MainActor.run {
-                    self.overlay.message = "无法捕获窗口：\(error.localizedDescription)"
+                    self.overlay.message = "\(spec.displayId != 0 ? "无法捕获屏幕" : "无法捕获窗口")：\(error.localizedDescription)"
                     self.overlay.needsDisplay = true
                 }
             }
@@ -553,6 +589,7 @@ final class MonitorController: NSObject, NSWindowDelegate {
     }
 
     var windowId: CGWindowID { spec.windowId }
+    var displayID: CGDirectDisplayID { spec.displayId }
     var currentFPS: Int { fps }
     var titleText: String { displayName }
 
@@ -645,6 +682,7 @@ final class MonitorManager {
             return [
                 "mid": mid,
                 "windowId": Int(controller.windowId),
+                "displayId": Int(controller.displayID),
                 "fps": controller.currentFPS,
                 "title": controller.titleText,
                 "frames": controller.frameCount,
@@ -691,8 +729,9 @@ final class MonitorManager {
         order.removeAll()
     }
 
-    func cursor(_ mid: String, nx: Double, ny: Double, visible: Bool, action: String?, click: Bool) -> Bool {
+    func cursor(_ mid: String, nx: Double, ny: Double, global: CGPoint?, visible: Bool, action: String?, click: Bool) -> Bool {
         guard let controller = monitors[mid] else { return false }
+        controller.pendingGlobal = global
         controller.updateCursor(nx: nx, ny: ny, visible: visible, action: action, click: click)
         return true
     }

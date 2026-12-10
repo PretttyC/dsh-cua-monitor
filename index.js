@@ -76,7 +76,8 @@ export function apply(ctx, config = {}) {
   );
 
   const state = new MonitorState(bridge, {
-    fps: Number.isFinite(config?.fps) ? config.fps : 10,
+    mode: config?.mode === 'window' ? 'window' : 'display',
+    fps: Number.isFinite(config?.fps) ? config.fps : 5,
     maxMonitors: Number.isFinite(config?.maxMonitors) ? config.maxMonitors : 12,
   });
 
@@ -101,7 +102,7 @@ export function apply(ctx, config = {}) {
   const tool = {
     name: 'cua_monitor',
     description:
-      'Control the floating Computer Use monitor windows. A monitor opens automatically the first time `cua` touches a window in a session, shows that window live (5/10/15/24/30 fps) and draws the pointer with a click ripple. Use action=status to list open monitors, open to show a window by id, close to hide one, set_fps to change a monitor\'s frame rate, permission to check Screen Recording access, install to fetch or repair the helper app. Failures here never affect `cua` itself.',
+      'Control the floating Computer Use monitor windows. A monitor opens automatically the first time `cua` touches a window in a session, mirrors the whole screen by default (or just one window with mode=window), plays at 5 fps until you raise it (5/10/15/24/30) and draws the pointer with a click ripple. Use action=status to list open monitors, open to show a window by id or the whole display, close to hide one, close_all to hide every panel, set_fps to change a frame rate, permission to check Screen Recording access, install to fetch or repair the helper app. Failures here never affect `cua` itself.',
     parameters: {
       type: 'object',
       properties: {
@@ -111,6 +112,7 @@ export function apply(ctx, config = {}) {
           description: 'status lists panels; open shows one window; close hides one; close_all hides every panel; set_fps changes a frame rate; permission reports Screen Recording access; launch starts the helper without opening a panel; install downloads the helper app when it is missing and reports its version.',
         },
         windowId: { type: 'number', description: 'CUA window id, as returned by listWindows / screenshot.' },
+        display: { type: 'boolean', description: 'With open/close/set_fps: address the whole-display mirror of this session instead of one window.' },
         appName: { type: 'string', description: 'Owner application name used in the panel title when it is not known yet.' },
         session: { type: 'string', description: 'Label shown in the panel title; defaults to the current session id.' },
         fps: { type: 'number', enum: FPS_PRESETS, description: 'Frames per second, one of 5, 10, 15, 24, 30.' },
@@ -154,15 +156,17 @@ export function apply(ctx, config = {}) {
             return { ok: true, appPath: bridge.appPath, ...data };
           }
           case 'open': {
-            if (typeof args.windowId !== 'number') {
-              return { ok: false, reason: 'windowId-required' };
+            const wantDisplay = args.display === true;
+            if (!wantDisplay && typeof args.windowId !== 'number') {
+              return { ok: false, reason: 'windowId-or-display-required' };
             }
+            const m = wantDisplay ? state.panelMid(session) : mid(args.windowId);
             state.reopen(args.windowId);
             const data = await bridge.request(
               'open',
               {
-                mid: mid(args.windowId),
-                windowId: args.windowId,
+                mid: m,
+                ...(wantDisplay ? { display: true } : { windowId: args.windowId }),
                 appName: args.appName || '',
                 session,
                 fps: args.fps,
@@ -172,11 +176,13 @@ export function apply(ctx, config = {}) {
             return { ok: true, appPath: bridge.appPath, ...data };
           }
           case 'close': {
-            if (typeof args.windowId !== 'number') {
-              return { ok: false, reason: 'windowId-required' };
+            const wantDisplay = args.display === true;
+            if (!wantDisplay && typeof args.windowId !== 'number') {
+              return { ok: false, reason: 'windowId-or-display-required' };
             }
-            const data = await bridge.request('close', { mid: mid(args.windowId) });
-            state.forget(mid(args.windowId));
+            const m = wantDisplay ? state.panelMid(session) : mid(args.windowId);
+            const data = await bridge.request('close', { mid: m });
+            state.forget(m);
             return { ok: true, ...data };
           }
           case 'close_all': {
@@ -185,10 +191,10 @@ export function apply(ctx, config = {}) {
             return { ok: true, ...data };
           }
           case 'set_fps': {
-            const data = await bridge.request('fps', {
-              mid: typeof args.windowId === 'number' ? mid(args.windowId) : undefined,
-              fps: args.fps,
-            });
+            const m = args.display === true
+              ? state.panelMid(session)
+              : (typeof args.windowId === 'number' ? mid(args.windowId) : undefined);
+            const data = await bridge.request('fps', { mid: m, fps: args.fps });
             return { ok: true, ...data };
           }
           default:

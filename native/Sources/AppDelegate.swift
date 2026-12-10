@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var permissionTimer: Timer?
     private var lastPermission = Permissions.screenRecordingGranted
-    private var defaultFPS: Int = 10
+    private var defaultFPS: Int = 5
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         loadSettings()
@@ -60,13 +60,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return ["data": ["monitors": MonitorManager.shared.list()]]
         case "open":
             guard let mid = request["mid"] as? String, !mid.isEmpty else { return ["error": "mid is required"] }
-            guard let windowId = (request["windowId"] as? NSNumber)?.uint32Value else {
-                return ["error": "windowId is required"]
+            // A display mirror needs no window; `display: true` means the main display.
+            var displayId = (request["displayId"] as? NSNumber)?.uint32Value ?? 0
+            if displayId == 0, (request["display"] as? NSNumber)?.boolValue == true
+                || (request["display"] as? Bool) == true {
+                displayId = CGMainDisplayID()
+            }
+            let windowId = (request["windowId"] as? NSNumber)?.uint32Value ?? 0
+            if windowId == 0 && displayId == 0 {
+                return ["error": "windowId or displayId is required"]
             }
             let fps = (request["fps"] as? NSNumber)?.intValue ?? defaultFPS
             let spec = MonitorController.Spec(
                 mid: mid,
                 windowId: windowId,
+                displayId: displayId,
                 appName: request["appName"] as? String ?? "",
                 title: request["title"] as? String ?? "",
                 session: request["session"] as? String ?? "",
@@ -86,10 +94,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let nx = (request["nx"] as? NSNumber)?.doubleValue ?? 0
             let ny = (request["ny"] as? NSNumber)?.doubleValue ?? 0
             let visible = (request["visible"] as? NSNumber)?.boolValue ?? (request["visible"] as? Bool) ?? true
+            var global: CGPoint?
+            if let gx = (request["gx"] as? NSNumber)?.doubleValue,
+               let gy = (request["gy"] as? NSNumber)?.doubleValue {
+                global = CGPoint(x: gx, y: gy)
+            }
             let ok = MonitorManager.shared.cursor(
                 mid,
                 nx: nx,
                 ny: ny,
+                global: global,
                 visible: visible,
                 action: request["action"] as? String,
                 click: (request["click"] as? NSNumber)?.boolValue ?? (request["click"] as? Bool) ?? false
